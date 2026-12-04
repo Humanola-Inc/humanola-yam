@@ -182,6 +182,21 @@ if __name__ == "__main__":
     parser.add_argument("--bitrate-kbps", type=int, default=5000)
     parser.add_argument("--max-framerate", type=float, default=30.0)
     args = parser.parse_args()
+
+    config = (
+        robo.RoboConfig(
+            api_url="https://grpc.humanola.com",
+            api_key="<YOUR_API_KEY>",
+            robo_id="<YOUR_ROBO_ID>",
+            name="XR",
+            min_log_level=10,
+        )
+        .with_video_codec(CODECS[args.codec])
+        .with_simulcast(args.simulcast)
+        .with_bitrate_kbps(args.bitrate_kbps)
+        .with_max_framerate(args.max_framerate)
+    )
+
     xml_path = ArmType.YAM.get_xml_path()
 
     left_arm = ArmController(
@@ -199,20 +214,6 @@ if __name__ == "__main__":
             solver=MujocoSolver(xml_path),
         ),
         sim=args.sim,
-    )
-
-    config = (
-        robo.RoboConfig(
-            api_url="https://grpc.humanola.com",
-            api_key="<YOUR_API_KEY>",
-            robo_id="<YOUR_ROBO_ID>",
-            name="XR",
-            min_log_level=10,
-        )
-        .with_video_codec(CODECS[args.codec])
-        .with_simulcast(args.simulcast)
-        .with_bitrate_kbps(args.bitrate_kbps)
-        .with_max_framerate(args.max_framerate)
     )
 
     channel, runtime = (
