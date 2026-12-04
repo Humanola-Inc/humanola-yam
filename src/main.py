@@ -201,7 +201,7 @@ if __name__ == "__main__":
     if args.bench_kit:
         try:
             config = config.with_bench_kit(qr_overlay=not args.no_qr_overlay)
-        except RuntimeError as e:
+        except (RuntimeError, AttributeError) as e:
             parser.error(f"--bench-kit needs a humanola wheel built with feature bench_kit ({e})")
 
     xml_path = ArmType.YAM.get_xml_path()
