@@ -1,5 +1,3 @@
-import math
-
 import numpy as np
 import numpy.typing as npt
 
@@ -23,7 +21,8 @@ class ArmState:
         self.joints = joints.copy()
 
     def open_gripper(self):
-        self.joints[6] = math.pi
+        # i2rt gripper is normalized: 0 closed, 1 open
+        self.joints[6] = 1.0
 
     def close_gripper(self):
         self.joints[6] = 0
