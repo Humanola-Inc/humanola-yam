@@ -47,10 +47,10 @@ echo "installing pinocchio, casadi and mujoco"
 "$CONDA" install -y -n "$ENV_NAME" -c conda-forge pinocchio casadi mujoco
 
 echo "installing requirements"
-conda run -n "$ENV_NAME" uv pip install -r "$REPO_DIR/requirements.txt"
+"$CONDA" run -n "$ENV_NAME" uv pip install -r "$REPO_DIR/requirements.txt"
 
 echo "installing humanola"
-conda run -n "$ENV_NAME" uv pip install --extra-index-url https://releases.humanola.com/py/ humanola
+"$CONDA" run -n "$ENV_NAME" uv pip install --extra-index-url https://releases.humanola.com/py/ humanola
 
 # CAN
 for iface in "${CAN_IFACES[@]}"; do
