@@ -1,2 +1,4 @@
 # i2rt v1.4.9
 i2rt @ git+https://github.com/i2rt-robotics/i2rt@efd1e43186abfc5a9659d8d50823dbc900198447
+# QP backend for mink IK in MujocoSolver
+quadprog==0.1.14
