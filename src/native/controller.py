@@ -2,11 +2,11 @@ import math
 import multiprocessing as mp
 import signal
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
-from multiprocessing.synchronize import Event
 from typing import Optional, Protocol
 
 import numpy as np
@@ -16,6 +16,8 @@ from .state import ArmState
 
 # Rest position (6 joints + gripper) both arms move to on close.
 REST_JOINTS_POS = np.array([0, 1, 1, -1, 1, 1, 0]) * math.pi / 180
+
+READY_TIMEOUT_S = 30
 
 
 class Arm(Protocol):
@@ -74,6 +76,7 @@ class YamSim:
 class YamNotSim:
     def __init__(self, channel: str):
         self.channel = channel
+        self.arm = None
 
     def start(self):
         # imported here so --sim runs without i2rt installed
@@ -90,21 +93,14 @@ class YamNotSim:
         )
 
     def restart(self):
+        if self.arm is not None:
+            try:
+                self.arm.close()
+            except Exception as e:
+                print(f"YamNotSim::restart(channel='{self.channel}', e='{e!r}')")
         subprocess.run(["ip", "link", "set", self.channel, "down"], check=True)
-        subprocess.run(
-            [
-                "ip",
-                "link",
-                "set",
-                self.channel,
-                "up",
-                "type",
-                "can",
-                "bitrate",
-                "1000000",
-            ],
-            check=True,
-        )
+        up = f"ip link set {self.channel} up type can bitrate 1000000"
+        subprocess.run(up.split(), check=True)
         self.start()
 
     def update(self, joints: npt.NDArray[np.float64]):
@@ -168,12 +164,12 @@ def offshore_controller(
     channel: str,
     sim: bool,
     restart: bool,
-    is_ready: Event,
     ctrl_rx: Connection,
     joints_rx: Connection,
 ) -> None:
     # Ctrl+C is handled by the parent, which sends Close().
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     arm: Arm = YamSim(channel) if sim else YamNotSim(channel)
     if restart:
         arm.restart()
@@ -186,7 +182,10 @@ def offshore_controller(
             if isinstance(ev, Close):
                 break
             elif isinstance(ev, GetJoint):
-                joints_rx.send(arm.get_joints())
+                try:
+                    joints_rx.send(arm.get_joints())
+                except Exception as e:
+                    joints_rx.send(e)
 
     def ctrl_loop():
         while True:
@@ -194,16 +193,19 @@ def offshore_controller(
             if isinstance(ev, Close):
                 break
             elif isinstance(ev, JointCtrl):
-                if ev.duration is None:
-                    arm.update(ev.joints)
-                else:
-                    arm.update_over_time(ev.joints, ev.duration)
+                try:
+                    if ev.duration is None:
+                        arm.update(ev.joints)
+                    else:
+                        arm.update_over_time(ev.joints, ev.duration)
+                except Exception as e:
+                    print(f"offshore_controller(channel='{channel}', e='{e!r}')")
 
     joints_thread = threading.Thread(target=joints_loop, daemon=True)
     ctrl_thread = threading.Thread(target=ctrl_loop, daemon=True)
     joints_thread.start()
     ctrl_thread.start()
-    is_ready.set()
+    joints_rx.send(True)
     try:
         joints_thread.join()
         ctrl_thread.join()
@@ -230,7 +232,6 @@ class ArmController:
             self.update()
 
     def __start_process(self, restart: bool = False):
-        self.is_ready = mp.Event()
         ctrl_rx, self.ctrl_tx = mp.Pipe(duplex=False)
         self.joints_tx, joints_rx = mp.Pipe()
         self.process = mp.Process(
@@ -239,13 +240,22 @@ class ArmController:
                 self.channel,
                 self.sim,
                 restart,
-                self.is_ready,
                 ctrl_rx,
                 joints_rx,
             ),
+            daemon=True,
         )
         self.process.start()
-        self.is_ready.wait()
+        ctrl_rx.close()
+        joints_rx.close()
+        try:
+            ready = self.joints_tx.poll(READY_TIMEOUT_S) and self.joints_tx.recv()
+        except EOFError:
+            ready = False
+        if not ready:
+            self.process.kill()
+            self.process.join()
+            raise RuntimeError(f"ArmController: arm '{self.channel}' did not start")
 
     def update(self):
         self.ctrl_tx.send(JointCtrl(self.state.joints, None))
@@ -256,7 +266,10 @@ class ArmController:
 
     def get_joints(self) -> npt.NDArray[np.float64]:
         self.joints_tx.send(GetJoint())
-        return self.joints_tx.recv()
+        joints = self.joints_tx.recv()
+        if isinstance(joints, Exception):
+            raise joints
+        return joints
 
     def restart(self):
         self.close()
@@ -270,5 +283,8 @@ class ArmController:
             self.joints_tx.send(Close())
             self.ctrl_tx.send(Close())
         except (BrokenPipeError, EOFError):
-            pass  # Controller process already exited
+            pass
         self.process.join(timeout=5)
+        if self.process.is_alive():
+            self.process.kill()
+            self.process.join()
