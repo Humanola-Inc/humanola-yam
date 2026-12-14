@@ -99,7 +99,10 @@ class YamNotSim:
             try:
                 self.arm.close()
             except Exception as e:
-                print(f"YamNotSim::restart(channel='{self.channel}', e='{e!r}')")
+                print(
+                    f"YamNotSim::restart(channel='{self.channel}', e='{e!r}')",
+                    file=sys.stderr,
+                )
         subprocess.run(["ip", "link", "set", self.channel, "down"], check=True)
         subprocess.run(
             [
@@ -227,7 +230,10 @@ def offshore_controller(
                     else:
                         arm.update_over_time(ev.joints, ev.duration)
                 except Exception as e:
-                    print(f"offshore_controller(channel='{channel}', e='{e!r}')")
+                    print(
+                        f"offshore_controller(channel='{channel}', e='{e!r}')",
+                        file=sys.stderr,
+                    )
 
     joints_thread = threading.Thread(target=joints_loop, daemon=True)
     ctrl_thread = threading.Thread(target=ctrl_loop, daemon=True)
