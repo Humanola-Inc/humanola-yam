@@ -99,8 +99,20 @@ class YamNotSim:
             except Exception as e:
                 print(f"YamNotSim::restart(channel='{self.channel}', e='{e!r}')")
         subprocess.run(["ip", "link", "set", self.channel, "down"], check=True)
-        up = f"ip link set {self.channel} up type can bitrate 1000000"
-        subprocess.run(up.split(), check=True)
+        subprocess.run(
+            [
+                "ip",
+                "link",
+                "set",
+                self.channel,
+                "up",
+                "type",
+                "can",
+                "bitrate",
+                "1000000",
+            ],
+            check=True,
+        )
         self.start()
 
     def update(self, joints: npt.NDArray[np.float64]):
