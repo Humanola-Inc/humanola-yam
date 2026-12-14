@@ -187,7 +187,16 @@ def offshore_controller(
 ) -> None:
     # Ctrl+C is handled by the parent, which sends ArmEvent.CLOSE.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    # Parent exited without close(): log, release the arm in finally, exit 143.
+    def on_sigterm(signum: int, _frame) -> None:
+        print(
+            f"offshore_controller(channel='{channel}', e='stopped by SIGTERM')",
+            file=sys.stderr,
+        )
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, on_sigterm)
     arm: Arm = YamSim(channel) if sim else YamNotSim(channel)
     if restart:
         arm.restart()
