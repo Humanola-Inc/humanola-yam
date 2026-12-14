@@ -6,8 +6,9 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from enum import Enum, auto
 from multiprocessing.connection import Connection
-from typing import Optional, Protocol
+from typing import Literal, Optional, Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -17,6 +18,7 @@ from .state import ArmState
 # Rest position (6 joints + gripper) both arms move to on close.
 REST_JOINTS_POS = np.array([0, 1, 1, -1, 1, 1, 0]) * math.pi / 180
 
+# Longest wait for the arm process to report ready before start gives up and kills it.
 READY_TIMEOUT_S = 30
 
 
@@ -164,12 +166,15 @@ class JointCtrl:
     duration: Optional[float]
 
 
-class GetJoint:
-    pass
+class ArmEvent(Enum):
+    GET_JOINTS = auto()
+    CLOSE = auto()
+    READY = auto()
 
 
-class Close:
-    pass
+JointsEvent = Literal[ArmEvent.GET_JOINTS, ArmEvent.CLOSE]
+CtrlEvent = JointCtrl | Literal[ArmEvent.CLOSE]
+JointsReply = npt.NDArray[np.float64] | Exception
 
 
 def offshore_controller(
@@ -178,8 +183,9 @@ def offshore_controller(
     restart: bool,
     ctrl_rx: Connection,
     joints_rx: Connection,
+    ready_tx: Connection,
 ) -> None:
-    # Ctrl+C is handled by the parent, which sends Close().
+    # Ctrl+C is handled by the parent, which sends ArmEvent.CLOSE.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     arm: Arm = YamSim(channel) if sim else YamNotSim(channel)
@@ -190,19 +196,20 @@ def offshore_controller(
 
     def joints_loop():
         while True:
-            ev = joints_rx.recv()
-            if isinstance(ev, Close):
+            ev: JointsEvent = joints_rx.recv()
+            if ev is ArmEvent.CLOSE:
                 break
-            elif isinstance(ev, GetJoint):
+            elif ev is ArmEvent.GET_JOINTS:
                 try:
-                    joints_rx.send(arm.get_joints())
+                    reply: JointsReply = arm.get_joints()
                 except Exception as e:
-                    joints_rx.send(e)
+                    reply = e
+                joints_rx.send(reply)
 
     def ctrl_loop():
         while True:
-            ev = ctrl_rx.recv()
-            if isinstance(ev, Close):
+            ev: CtrlEvent = ctrl_rx.recv()
+            if ev is ArmEvent.CLOSE:
                 break
             elif isinstance(ev, JointCtrl):
                 try:
@@ -217,7 +224,8 @@ def offshore_controller(
     ctrl_thread = threading.Thread(target=ctrl_loop, daemon=True)
     joints_thread.start()
     ctrl_thread.start()
-    joints_rx.send(True)
+    ready_tx.send(ArmEvent.READY)
+    ready_tx.close()
     try:
         joints_thread.join()
         ctrl_thread.join()
@@ -246,24 +254,21 @@ class ArmController:
     def __start_process(self, restart: bool = False):
         ctrl_rx, self.ctrl_tx = mp.Pipe(duplex=False)
         self.joints_tx, joints_rx = mp.Pipe()
+        ready_rx, ready_tx = mp.Pipe(duplex=False)
         self.process = mp.Process(
             target=offshore_controller,
-            args=(
-                self.channel,
-                self.sim,
-                restart,
-                ctrl_rx,
-                joints_rx,
-            ),
+            args=(self.channel, self.sim, restart, ctrl_rx, joints_rx, ready_tx),
             daemon=True,
         )
         self.process.start()
         ctrl_rx.close()
         joints_rx.close()
+        ready_tx.close()
         try:
-            ready = self.joints_tx.poll(READY_TIMEOUT_S) and self.joints_tx.recv()
+            ready = ready_rx.poll(READY_TIMEOUT_S) and ready_rx.recv() is ArmEvent.READY
         except EOFError:
             ready = False
+        ready_rx.close()
         if not ready:
             self.process.kill()
             self.process.join()
@@ -277,11 +282,11 @@ class ArmController:
         self.ctrl_tx.send(JointCtrl(target_joints, duration))
 
     def get_joints(self) -> npt.NDArray[np.float64]:
-        self.joints_tx.send(GetJoint())
-        joints = self.joints_tx.recv()
-        if isinstance(joints, Exception):
-            raise joints
-        return joints
+        self.joints_tx.send(ArmEvent.GET_JOINTS)
+        reply: JointsReply = self.joints_tx.recv()
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
     def restart(self):
         self.close()
@@ -292,8 +297,8 @@ class ArmController:
             return
         try:
             self.update_over_time(REST_JOINTS_POS, 1)
-            self.joints_tx.send(Close())
-            self.ctrl_tx.send(Close())
+            self.joints_tx.send(ArmEvent.CLOSE)
+            self.ctrl_tx.send(ArmEvent.CLOSE)
         except (BrokenPipeError, EOFError):
             pass
         self.process.join(timeout=5)
