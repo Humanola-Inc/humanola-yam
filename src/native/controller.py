@@ -148,6 +148,7 @@ class YamLeaderNotSim(YamNotSim):
             arm_type=ArmType.YAM,
             gripper_type=GripperType.YAM_TEACHING_HANDLE,
             zero_gravity_mode=True,
+            use_coulomb_friction=True,
             sim=False,
             enable_auto_recovery=True,
         )
